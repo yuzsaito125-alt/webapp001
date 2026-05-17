@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>にゃんこのおもちゃ</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #000; overflow: hidden; touch-action: none; font-family: sans-serif; }
+    canvas { display: block; }
+
+    /* ================================================================
+       スプラッシュ画面
+    ================================================================ */
+    #splash {
+      position: fixed; inset: 0;
+      background: #000;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      z-index: 100;
+      gap: 18px;
+    }
+    #startBtn {
+      padding: 14px 52px;
+      background: transparent;
+      border: 2px solid #44aaff;
+      border-radius: 8px;
+      color: #44aaff;
+      font-size: clamp(15px, 4vw, 20px);
+      letter-spacing: 0.12em;
+      cursor: pointer;
+      transition: background 0.2s, color 0.2s;
+    }
+    #startBtn:active { background: rgba(68,170,255,0.15); }
+    #splashSub {
+      color: #2266aa;
+      font-size: clamp(10px, 2.8vw, 13px);
+      letter-spacing: 0.05em;
+    }
+
+    /* ================================================================
+       メインUI
+    ================================================================ */
+    #ui {
+      position: fixed; top: 12px; right: 12px;
+      display: flex; flex-direction: column; gap: 8px; z-index: 10;
+    }
+    .btn {
+      background: rgba(0,80,180,0.55);
+      border: 1px solid #44aaff;
+      color: #88ddff;
+      font-size: 13px;
+      padding: 7px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      backdrop-filter: blur(4px);
+      transition: background 0.2s;
+      user-select: none;
+    }
+    .btn:hover, .btn.active { background: rgba(0,120,255,0.75); color: #fff; }
+    .btn.warn { border-color: #ff6644; color: #ffaa88; }
+    .btn.warn.active { background: rgba(200,60,0,0.7); color: #fff; }
+
+    /* ================================================================
+       QRモーダル
+    ================================================================ */
+    #qrModal {
+      display: none;
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.82);
+      z-index: 50;
+      align-items: center; justify-content: center;
+      flex-direction: column; gap: 16px;
+    }
+    #qrModal.show { display: flex; }
+    #qrBox {
+      background: #fff;
+      padding: 20px; border-radius: 12px;
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+    }
+    #qrBox p { color: #333; font-size: 13px; text-align: center; }
+    #qrUrl  { color: #0055cc; font-size: 11px; word-break: break-all; max-width: 260px; }
+    #qrClose {
+      padding: 10px 32px;
+      background: #0055cc; color: #fff;
+      border: none; border-radius: 6px;
+      font-size: 14px; cursor: pointer;
+    }
+
+    /* AR 非対応メッセージ */
+    #arMsg {
+      display: none;
+      position: fixed; bottom: 60px; left: 50%;
+      transform: translateX(-50%);
+      background: rgba(180,40,0,0.85);
+      color: #fff; font-size: 13px;
+      padding: 8px 20px; border-radius: 20px;
+      z-index: 20; pointer-events: none;
+    }
+
+    #info {
+      position: fixed; bottom: 14px; left: 50%;
+      transform: translateX(-50%);
+      color: rgba(68,170,255,0.35);
+      font-size: 11px; font-family: monospace;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ================================================================
+     スプラッシュ画面
+================================================================ -->
+<div id="splash">
+  <button id="startBtn">タップして開始</button>
+  <span id="splashSub">音声・アニメーションが起動します</span>
+</div>
+
+<!-- ================================================================
+     メインUI
+================================================================ -->
+<div id="ui" style="display:none">
+  <button class="btn active" id="btnCar">🚗 クルマ１</button>
+  <button class="btn" id="btnBird1">🐦 鳥さん１</button>
+  <button class="btn" id="btnBird2">🐣 鳥さん２</button>
+  <button class="btn" id="btnAll">✨ All</button>
+  <hr style="border-color:#1a4a88; margin:2px 0">
+  <button class="btn" id="btnSound">🔇 音声OFF</button>
+  <button class="btn" id="btnAR">📷 AR</button>
+  <button class="btn" id="btnQR">📱 QR</button>
+</div>
+
+<div id="arMsg">このブラウザはAR非対応です</div>
+<div id="info">tap / touch to interact</div>
+
+<!-- QRモーダル -->
+<div id="qrModal">
+  <div id="qrBox">
+    <p>このアプリのQRコード</p>
+    <div id="qrCanvas"></div>
+    <p id="qrUrl"></p>
+    <button id="qrClose">閉じる</button>
+  </div>
+</div>
+
+<!-- Three.js + QRCode -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js"
+  }
+}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+
+<script type="module">
+import * as THREE from 'three';
+import { createCar, CarAnimator } from './car.js';
+import { createBird1, createBird2, BirdAnimator, Bird2Animator } from './bird.js';
+import { soundEngine } from './sound.js';
+
+// ================================================================
+// スプラッシュ → 起動
+// ================================================================
+document.getElementById('startBtn').addEventListener('click', () => {
+  soundEngine.init();
+  document.getElementById('splash').style.display = 'none';
+  document.getElementById('ui').style.display = 'flex';
+  initApp();
+});
+
+// ================================================================
+// Three.js セットアップ
+// ================================================================
+let renderer, scene, camera, arSession = null;
+let isAR = false;
+
+function initApp() {
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setClearColor(0x000000, 1); // alpha=1 で黒背景
+  renderer.xr.enabled = true;
+  document.body.appendChild(renderer.domElement);
+
+  scene  = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200);
+  camera.position.set(0, 1.5, 8);
+  camera.lookAt(0, 0, 0);
+
+  initObjects();
+  applyMode();
+  animate();
+}
+
+// ================================================================
+// ワールド座標スクリーンサイズ
+// ================================================================
+function getWorldSize() {
+  const dist = camera.position.z;
+  const vFov = (camera.fov * Math.PI) / 180;
+  const h    = 2 * Math.tan(vFov / 2) * dist;
+  const w    = h * camera.aspect;
+  return { w, h };
+}
+
+// ================================================================
+// オブジェクト生成
+// ================================================================
+const NUM_CARS  = 2;
+const NUM_BIRDS = 4;
+
+const carAnimators   = [];
+const bird1Animators = [];
+const bird2Animators = [];
+const carEngines     = [];
+
+// 鳥の鳴き声タイマー
+let bird1SoundTimer = 0;
+let bird2SoundTimer = 0;
+
+function initObjects() {
+  const { w, h } = getWorldSize();
+
+  // クルマ１
+  for (let i = 0; i < NUM_CARS; i++) {
+    const carObj = createCar(THREE);
+    carObj.group.scale.setScalar(0.45);
+    scene.add(carObj.group);
+    const anim   = new CarAnimator(carObj, w, h);
+    const engine = soundEngine.createCarEngine();
+    for (let t = 0; t < i * 90; t++) anim.update();
+    carAnimators.push(anim);
+    carEngines.push(engine);
+  }
+
+  // 鳥さん１
+  for (let i = 0; i < NUM_BIRDS; i++) {
+    const bObj = createBird1(THREE);
+    bObj.group.scale.setScalar(0.85);
+    scene.add(bObj.group);
+    const anim = new BirdAnimator(bObj, w, h);
+    for (let t = 0; t < i * 55; t++) anim.update();
+    bird1Animators.push(anim);
+  }
+
+  // 鳥さん２
+  for (let i = 0; i < NUM_BIRDS; i++) {
+    const bObj = createBird2(THREE);
+    bObj.group.scale.setScalar(0.75);
+    scene.add(bObj.group);
+    const anim = new Bird2Animator(bObj, w, h);
+    for (let t = 0; t < i * 55 + 28; t++) anim.update();
+    bird2Animators.push(anim);
+  }
+}
+
+// ================================================================
+// 表示モード
+// ================================================================
+let mode = 'car';
+
+function applyMode() {
+  const showCar   = mode === 'car'   || mode === 'all';
+  const showBird1 = mode === 'bird1' || mode === 'all';
+  const showBird2 = mode === 'bird2' || mode === 'all';
+  carAnimators.forEach(a   => a.car.visible   = showCar);
+  bird1Animators.forEach(a => a.group.visible = showBird1);
+  bird2Animators.forEach(a => a.group.visible = showBird2);
+}
+
+// ================================================================
+// ボタン
+// ================================================================
+const modeButtons = {
+  car:   document.getElementById('btnCar'),
+  bird1: document.getElementById('btnBird1'),
+  bird2: document.getElementById('btnBird2'),
+  all:   document.getElementById('btnAll'),
+};
+Object.entries(modeButtons).forEach(([key, btn]) => {
+  btn.addEventListener('click', () => {
+    mode = key;
+    Object.values(modeButtons).forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    applyMode();
+  });
+});
+
+// ---- 音声ボタン ----
+let soundOn = false;
+const btnSound = document.getElementById('btnSound');
+btnSound.addEventListener('click', () => {
+  soundOn = !soundOn;
+  soundEngine.setEnabled(soundOn);
+  btnSound.textContent = soundOn ? '🔊 音声ON' : '🔇 音声OFF';
+  btnSound.classList.toggle('active', soundOn);
+});
+
+// ---- ARボタン ----
+document.getElementById('btnAR').addEventListener('click', toggleAR);
+
+// ---- QRボタン ----
+document.getElementById('btnQR').addEventListener('click', showQR);
+document.getElementById('qrClose').addEventListener('click', () => {
+  document.getElementById('qrModal').classList.remove('show');
+});
+
+// ================================================================
+// タッチ / クリックでリセット
+// ================================================================
+function onTouch(e) {
+  // ボタン上のタッチは無視
+  if (e.target.closest('#ui') || e.target.closest('#qrModal')) return;
+  e.preventDefault();
+  const { w, h } = getWorldSize();
+  carAnimators.forEach(a   => a.reset(w, h));
+  bird1Animators.forEach(a => a.reset(w, h));
+  bird2Animators.forEach(a => a.reset(w, h));
+}
+document.addEventListener('touchstart', onTouch, { passive: false });
+document.addEventListener('click', onTouch);
+
+// ================================================================
+// リサイズ
+// ================================================================
+window.addEventListener('resize', () => {
+  if (!camera) return;
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ================================================================
+// アニメーションループ
+// ================================================================
+let frameCount = 0;
+
+function animate() {
+  renderer.setAnimationLoop(() => {
+    frameCount++;
+
+    const showCar   = mode === 'car'   || mode === 'all';
+    const showBird1 = mode === 'bird1' || mode === 'all';
+    const showBird2 = mode === 'bird2' || mode === 'all';
+
+    // ---- クルマ更新 + エンジン音 ----
+    if (showCar) {
+      carAnimators.forEach((a, i) => {
+        a.update();
+        // ドップラー計算
+        const p    = a.car.position;
+        const dist = Math.min(1, Math.abs(p.z) / 20 + Math.abs(p.x) / 10);
+        const approaching = (a.vz > 0) || (a.vx !== 0 && Math.abs(p.x) > 1 && p.x * a.vx < 0);
+        soundEngine.updateCarEngine(carEngines[i], dist, approaching);
+      });
+    } else {
+      carEngines.forEach(e => soundEngine.updateCarEngine(e, 1, false));
+    }
+
+    // ---- 鳥さん１更新 + 鳴き声 ----
+    if (showBird1) {
+      bird1Animators.forEach(a => a.update());
+      bird1SoundTimer--;
+      if (bird1SoundTimer <= 0) {
+        soundEngine.playBird1();
+        bird1SoundTimer = 90 + Math.floor(Math.random() * 120);
+      }
+    }
+
+    // ---- 鳥さん２更新 + 鳴き声 ----
+    if (showBird2) {
+      bird2Animators.forEach(a => a.update());
+      bird2SoundTimer--;
+      if (bird2SoundTimer <= 0) {
+        soundEngine.playBird2();
+        bird2SoundTimer = 60 + Math.floor(Math.random() * 80);
+      }
+    }
+
+    renderer.render(scene, camera);
+  });
+}
+
+// ================================================================
+// AR機能
+// ================================================================
+async function toggleAR() {
+  if (!renderer) return;
+
+  // AR終了
+  if (isAR) {
+    if (arSession) { await arSession.end(); arSession = null; }
+    isAR = false;
+    renderer.setClearColor(0x000000, 1);
+    document.getElementById('btnAR').classList.remove('active');
+    document.getElementById('btnAR').textContent = '📷 AR';
+    return;
+  }
+
+  // WebXR対応チェック
+  if (!navigator.xr) {
+    showARMsg('このブラウザはAR非対応です');
+    return;
+  }
+  const supported = await navigator.xr.isSessionSupported('immersive-ar').catch(() => false);
+  if (!supported) {
+    // WebXR非対応の場合はカメラ映像を背景に使う（フォールバック）
+    startCameraFallback();
+    return;
+  }
+
+  try {
+    arSession = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['local'],
+      optionalFeatures: ['dom-overlay'],
+      domOverlay: { root: document.getElementById('ui') },
+    });
+    renderer.xr.setSession(arSession);
+    renderer.setClearColor(0x000000, 0); // 透明背景
+    isAR = true;
+    document.getElementById('btnAR').classList.add('active');
+    document.getElementById('btnAR').textContent = '📷 AR終了';
+
+    arSession.addEventListener('end', () => {
+      isAR = false;
+      arSession = null;
+      renderer.setClearColor(0x000000, 1);
+      document.getElementById('btnAR').classList.remove('active');
+      document.getElementById('btnAR').textContent = '📷 AR';
+    });
+  } catch(e) {
+    showARMsg('AR起動に失敗しました: ' + e.message);
+  }
+}
+
+// WebXR非対応端末向けフォールバック（カメラ映像を<video>で背景に）
+let cameraVideo = null;
+let cameraActive = false;
+
+async function startCameraFallback() {
+  if (cameraActive) {
+    stopCameraFallback();
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    });
+    cameraVideo = document.createElement('video');
+    cameraVideo.srcObject = stream;
+    cameraVideo.setAttribute('playsinline', '');
+    cameraVideo.setAttribute('autoplay', '');
+    cameraVideo.style.cssText = `
+      position:fixed; inset:0; width:100%; height:100%;
+      object-fit:cover; z-index:-1; pointer-events:none;
+    `;
+    document.body.insertBefore(cameraVideo, document.body.firstChild);
+    await cameraVideo.play();
+    renderer.setClearColor(0x000000, 0);
+    cameraActive = true;
+    document.getElementById('btnAR').classList.add('active');
+    document.getElementById('btnAR').textContent = '📷 AR終了';
+  } catch(e) {
+    showARMsg('カメラへのアクセスが拒否されました');
+  }
+}
+
+function stopCameraFallback() {
+  if (cameraVideo) {
+    cameraVideo.srcObject?.getTracks().forEach(t => t.stop());
+    cameraVideo.remove();
+    cameraVideo = null;
+  }
+  cameraActive = false;
+  renderer.setClearColor(0x000000, 1);
+  document.getElementById('btnAR').classList.remove('active');
+  document.getElementById('btnAR').textContent = '📷 AR';
+}
+
+function showARMsg(msg) {
+  const el = document.getElementById('arMsg');
+  el.textContent = msg;
+  el.style.display = 'block';
+  setTimeout(() => { el.style.display = 'none'; }, 3000);
+}
+
+// ================================================================
+// QRコード生成
+// ================================================================
+function showQR() {
+  const url = window.location.href.split('?')[0]; // クエリ除去
+  document.getElementById('qrUrl').textContent = url;
+  const container = document.getElementById('qrCanvas');
+  container.innerHTML = '';
+
+  // QRCode.js でcanvasに描画
+  QRCode.toCanvas(url, { width: 220, margin: 2, color: { dark: '#000', light: '#fff' } }, (err, canvas) => {
+    if (err) {
+      container.textContent = 'QR生成エラー';
+      return;
+    }
+    container.appendChild(canvas);
+  });
+
+  document.getElementById('qrModal').classList.add('show');
+}
+</script>
+</body>
+</html>
